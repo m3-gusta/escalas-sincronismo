@@ -1,0 +1,85 @@
+name: Sincronismo
+
+on:
+  schedule:
+    - cron: "5 11-23,0-2 * * *" # de hora em hora, 8h05 às 23h05 em Brasília (UTC-3)
+  workflow_dispatch:
+    inputs:
+      gerar:
+        description: "Gerar estes meses antes de publicar (ex.: 2027-02 2027-03)"
+        required: false
+        default: ""
+      forcar:
+        description: "Publicar mesmo sem mudanças"
+        type: boolean
+        default: false
+
+concurrency:
+  group: sincronismo
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sincronizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Este repositório (banco cifrado)
+        uses: actions/checkout@v4
+
+      - name: Programa (repositório privado, chave só de leitura)
+        uses: actions/checkout@v4
+        with:
+          repository: m3-gusta/escalas
+          ref: ${{ vars.ESCALAS_RAMO || 'site-central' }}
+          ssh-key: ${{ secrets.ESCALAS_DEPLOY_KEY }}
+          path: programa
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: programa/uv.lock
+
+      - name: Instalar
+        working-directory: programa
+        run: uv sync --frozen --quiet
+
+      - name: Sincronizar com o site
+        working-directory: programa
+        env:
+          ESCALAS_SITE_URL: ${{ secrets.ESCALAS_SITE_URL }}
+          ESCALAS_SITE_CHAVE: ${{ secrets.ESCALAS_SITE_CHAVE }}
+          ESCALAS_BANCO_CHAVE: ${{ secrets.ESCALAS_BANCO_CHAVE }}
+          ESCALAS_COMPUTADOR: GitHub (rotina)
+          GERAR: ${{ inputs.gerar }}
+          FORCAR: ${{ inputs.forcar }}
+        run: |
+          args=(--db "$RUNNER_TEMP/escalas.sqlite")
+          [ "$FORCAR" = "true" ] && args+=(--forcar)
+          [ -n "$GERAR" ] && args+=(--gerar $GERAR)
+          uv run python scripts/sincronizar_site.py "${args[@]}"
+
+      - name: Guardar a cópia cifrada aqui (só se mudou)
+        env:
+          ESCALAS_SITE_URL: ${{ secrets.ESCALAS_SITE_URL }}
+          ESCALAS_SITE_CHAVE: ${{ secrets.ESCALAS_SITE_CHAVE }}
+        run: |
+          curl -sf -H "X-Chave: $ESCALAS_SITE_CHAVE" -D "$RUNNER_TEMP/cab" \
+            -o "$RUNNER_TEMP/escalas.cifrado" "$ESCALAS_SITE_URL/api.php?r=sync/banco"
+          head -c 6 "$RUNNER_TEMP/escalas.cifrado" | grep -q '^gAAAAA' || { echo "não veio cifrado"; exit 1; }
+          versao=$(grep -i '^x-banco-versao:' "$RUNNER_TEMP/cab" | cut -d' ' -f2 | tr -d '\r')
+          if [ "$versao" = "$(cat banco/versao.txt 2>/dev/null)" ]; then
+            echo "banco igual ao guardado"; exit 0
+          fi
+          cp "$RUNNER_TEMP/escalas.cifrado" banco/escalas.cifrado
+          echo "$versao" > banco/versao.txt
+          git config user.name "escalas-rotina"
+          git config user.email "escalas-rotina@users.noreply.github.com"
+          git add banco && git commit -qm "Banco cifrado: versão ${versao:0:12}" && git push -q
+          echo "cópia cifrada guardada (versão ${versao:0:12})"
+
+      - name: Apagar o banco aberto
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/escalas.sqlite* "$RUNNER_TEMP/escalas.cifrado"

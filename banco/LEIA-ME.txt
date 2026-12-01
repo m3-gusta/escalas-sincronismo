@@ -1,0 +1,1 @@
+banco cifrado do sistema; a primeira versão chega com a rotina

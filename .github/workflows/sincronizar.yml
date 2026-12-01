@@ -25,6 +25,8 @@ jobs:
   sincronizar:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      TZ: America/Sao_Paulo
     steps:
       - name: Este repositório (banco cifrado)
         uses: actions/checkout@v4

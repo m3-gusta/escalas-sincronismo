@@ -2,7 +2,9 @@ name: Sincronismo
 
 on:
   schedule:
-    - cron: "5 11-23,0-2 * * *" # de hora em hora, 8h05 às 23h05 em Brasília (UTC-3)
+    # a cada 15 min, das 8h07 às 23h52 em Brasília (UTC-3), fora da virada da hora: o GitHub
+    # descarta muitos disparos agendados na hora cheia; sem mudança no site a rodada leva ~15 s
+    - cron: "7,22,37,52 11-23,0-2 * * *"
   workflow_dispatch:
     inputs:
       gerar:
